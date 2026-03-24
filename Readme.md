@@ -8,21 +8,37 @@ webserver1: 3.228.178.191
 webserver2: 3.232.218.105
 loadbalancer: 34.235.19.16
 
+## Asegurar instalación de python y pip
+
+```
+$ sudo dnf install python3.9 python3.9-pip
+
+```
+
+## Asegurar conexión mediante claves SSH
+
+Copiar al nodo de control clave SSH
+
+```
+$ scp -i labuser.pem labuser.pem ec2-user@100.45.67.12:/home/ec2-user
+
+```
+
 
 ## Instalar Ansible en la máquina de control
 
 ```
 $ pip install --user ansible
 
- $ ansible --version
-ansible [core 2.15.10]
-  config file = /home/ec2-user/environment/lab1_ansible/ansible.cfg
+$ ansible --version
+ansible [core 2.15.13]
+  config file = None
   configured module search path = ['/home/ec2-user/.ansible/plugins/modules', '/usr/share/ansible/plugins/modules']
   ansible python module location = /home/ec2-user/.local/lib/python3.9/site-packages/ansible
   ansible collection location = /home/ec2-user/.ansible/collections:/usr/share/ansible/collections
   executable location = /home/ec2-user/.local/bin/ansible
-  python version = 3.9.16 (main, Sep  8 2023, 00:00:00) [GCC 11.4.1 20230605 (Red Hat 11.4.1-2)] (/usr/bin/python3)
-  jinja version = 3.1.3
+  python version = 3.9.25 (main, Dec 10 2025, 00:00:00) [GCC 11.5.0 20240719 (Red Hat 11.5.0-5)] (/usr/bin/python3)
+  jinja version = 3.1.6
   libyaml = True
 ```
 
@@ -50,8 +66,7 @@ https://docs.ansible.com/ansible/latest/inventory_guide/intro_inventory.html
 
 ```
 $ ansible all -i hosts --list-hosts
-  hosts (4):
-    control
+  hosts (3):
     3.228.178.191
     3.232.218.105
     34.235.19.16
@@ -194,9 +209,9 @@ non-zero return code
 ## Playbooks
 https://docs.ansible.com/ansible/latest/user_guide/playbooks_intro.html
 
-Playbooks (libro de jugadas, lista de la compra o receta) es un script que incluye las intrucciones para gestionar la configuración de nuestros sistemas remotos
+Playbooks (libro de jugadas, listas de la compra o recetas) son scripts que incluye las intrucciones para gestionar la configuración de nuestros sistemas remotos
 
-Permiten  gestionar la configuración y crear infraestructura mediante script de código, utilizando la sintasis Yaml.
+Permitengestionar la configuración y crear infraestructura mediante script de código, utilizando la sintasis Yaml.
 
 Están compuesto por uno o más plays, cuyo objetivo es realizar tareas, mediante un módulo ansible, en los host detallados en el inventario.
 
@@ -277,7 +292,7 @@ $ ansible-playbook ping.yml
     service: name=httpd state=started enabled=yes
 ```
 
-#### Instanlación y configuración de la Aplicación
+#### Instalación y configuración de la Aplicación y el balanceador
 
 ```
 # deploy-app.yml
@@ -303,6 +318,29 @@ $ ansible-playbook ping.yml
     service: name=httpd state=restarted
 ```
 
+Actualiza la App
+
+
+```
+# update-app.yml
+
+---
+- name: Update App
+  hosts: webserver
+  become: true
+  tasks:
+
+  - name: Update index.php en la App
+    lineinfile:
+      path: /var/www/html/index.php
+      line: "<h1>HOST: {{ ansible_hostname }}</h1>"
+      insertafter: EOF
+      create: true
+
+
+```
+
+
 Es posible definir un handler para que apache se restaure si hay algún cambio en la configuración, se mostrará en el siguiente ejemplo.
 
 
@@ -318,7 +356,7 @@ Es posible definir un handler para que apache se restaure si hay algún cambio e
   tasks:
   - name: Creating template
     template:
-      src: config/lb-config.j2  #config/lb.conf
+      src: config/lb.conf
       dest:  /etc/httpd/conf.d/lb.conf
       owner: bin
       group: wheel
@@ -332,7 +370,7 @@ Es posible definir un handler para que apache se restaure si hay algún cambio e
       state: restarted
 ```
 
-El fichero de configuración sería: 
+El fichero de configuración sería (config/lb.conf): 
 
 ```
 ProxyRequests off
@@ -354,6 +392,8 @@ ProxyPass / balancer://webcluster/
 Se podría utilizar Jinja para generar el contenido de forma dinámica (programática)
 https://jinja.palletsprojects.com/en/2.11.x/
 
+En este caso, el fichero de configuración sería (config/lb-config.j2):
+
 ```
 ProxyRequests off
 <Proxy balancer://webcluster >
@@ -371,6 +411,33 @@ ProxyRequests off
 ProxyPass /balancer-manager !
 ProxyPass / balancer://webcluster/
 ```
+
+Y sería necesario cambiar el fichero setup-lb.yml:
+
+```
+# setup-lb.yml
+---
+- name: Configure loadbalancer
+  hosts: loadbalancer
+  become: true
+  tasks:
+  - name: Creating template
+    template:
+      src: config/lb-config.j2
+      dest:  /etc/httpd/conf.d/lb.conf
+      owner: bin
+      group: wheel
+      mode: 064
+    notify: restart httpd
+
+  handlers:
+  - name: restart httpd
+    service:
+      name: httpd
+      state: restarted
+```
+
+
 
 ### Englobar los playbooks en uno
 https://docs.ansible.com/ansible/latest/modules/import_playbook_module.html
@@ -401,15 +468,17 @@ https://docs.ansible.com/ansible/latest/modules/import_playbook_module.html
 
 ## Uso de Variables 
 
-Las variables permiten crear configuraciones más generales que se comncretan con los valores de estas variables.
+Las variables permiten crear configuraciones más generales que se comncretan con sus valores.
 
 Para acceder a las variables se utiliza jinja2.
 
-Ansible dispone de una serie de variables (ansible_facts) que se instancia durante la tarea "Gathering Facts". Puedes consultar estas variable, por ejemplo, para el grupo control mediante:
+Ansible dispone de una serie de variables (ansible_facts) que se instancia durante la tarea "Gathering Facts".
+Puedes consultar estas variable, por ejemplo, para el node de control (localhost) mediante:
 
 ```
-$ ansible -m setup control
+$ ansible -m setup localhost
 ```
+
 
 ```yml
 
@@ -423,39 +492,6 @@ $ ansible -m setup control
     ansible.builtin.debug:
       var: ansible_facts
 ```
-
-En el siguiente ejemplo, se amplia nuestra App con un nuevo fichero info.php incluyendo el nombre del host:
-
-```
-# setup-app.yml
-
----
-- hosts: webservers
-  become: true
-  tasks:
-  - name: Upload application file
-    copy:
-      src: app/index.php
-      dest: /var/www/html
-      mode: 0755
-
-  - name: Update index.php en la App
-    copy: 
-      dest: /var/www/html/index.php
-      content: "<h1>{{ ansible_hostname }}</h1>"
-      
-  - name: Configure php.ini file
-    lineinfile:
-      path: /etc/php.ini
-      regexp: ^short_open_tag
-      line: 'short_open_tag=On'
-    notify: restart apache
-
-  handlers:
-  - name: restart apache
-    service: name=httpd state=restarted
-```
-
 
 También, podemos crear variables (vars) locales a un Playbook o crear variables en un fichero e importarlo a los Playbooks.
 

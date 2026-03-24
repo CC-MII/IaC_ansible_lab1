@@ -8,4 +8,3 @@
 
   - name: Ping a todos los servidores
     ansible.builtin.ping:
-    
